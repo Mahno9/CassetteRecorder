@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write   # для публикации APK в Releases
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -38,3 +41,28 @@ jobs:
         with:
           name: apk
           path: app/build/outputs/apk/**/*.apk
+      # Одна «плавающая» сборка на ветку в Releases: старая удаляется, новая создаётся на текущем коммите.
+      # APK там — обычные файлы, их видно и можно скачать из приложения GitHub на телефоне.
+      - name: Публикация в Releases
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          slug=$(echo "$BRANCH" | tr -c 'A-Za-z0-9._-\n' '-')
+          tag="build-$slug"
+          short=${GITHUB_SHA::7}
+          mkdir -p out
+          cp app/build/outputs/apk/release/*.apk "out/Cassette-$slug-release.apk"
+          cp app/build/outputs/apk/debug/*.apk   "out/Cassette-$slug-debug.apk"
+          {
+            echo "Автосборка ветки \`$BRANCH\`, коммит $short."
+            echo
+            echo "$(git log -1 --pretty=%s)"
+            echo
+            echo "Для установки берите **Cassette-$slug-release.apk** (меньше и быстрее). Оба APK подписаны одним ключом."
+          } > notes.md
+          gh release delete "$tag" --cleanup-tag -y 2>/dev/null || true
+          if [ "$BRANCH" = main ]; then flags="--latest"; else flags="--prerelease --latest=false"; fi
+          gh release create "$tag" out/*.apk --target "$GITHUB_SHA" \
+            --title "Кассета · $BRANCH · $short" --notes-file notes.md $flags
