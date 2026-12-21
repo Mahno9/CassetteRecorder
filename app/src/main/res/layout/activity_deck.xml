@@ -71,22 +71,22 @@
             android:layout_marginTop="14dp"
             android:orientation="horizontal">
 
-            <TextView
+            <com.cassette.recorder.KeyView
                 android:id="@+id/key_rec"
                 style="@style/Key"
                 android:layout_marginEnd="8dp" />
 
-            <TextView
+            <com.cassette.recorder.KeyView
                 android:id="@+id/key_pause"
                 style="@style/Key"
                 android:layout_marginEnd="8dp" />
 
-            <TextView
+            <com.cassette.recorder.KeyView
                 android:id="@+id/key_stop"
                 style="@style/Key"
                 android:layout_marginEnd="8dp" />
 
-            <TextView
+            <com.cassette.recorder.KeyView
                 android:id="@+id/key_play"
                 style="@style/Key" />
         </LinearLayout>

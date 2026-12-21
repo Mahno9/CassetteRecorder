@@ -46,7 +46,8 @@ public class DeckActivity extends Activity implements DeckView.ScrubListener, Se
     private static final int REQ_PERMS = 7;
 
     private DeckView deck;
-    private TextView keyRec, keyPause, keyStop, keyPlay, setupBtn, emptyView, lockedView;
+    private KeyView keyRec, keyPause, keyStop, keyPlay;
+    private TextView setupBtn, emptyView, lockedView;
     private View settingsBtn;
     private ListView list;
     private TapeAdapter adapter;
@@ -272,6 +273,7 @@ public class DeckActivity extends Activity implements DeckView.ScrubListener, Se
     private void setKey(TextView v, int icon, int text, int iconColor) {
         v.setText(text);
         v.setCompoundDrawablesRelativeWithIntrinsicBounds(0, icon, 0, 0);
+        v.setCompoundDrawablePadding(Math.round(4 * getResources().getDisplayMetrics().density));
         v.setCompoundDrawableTintList(iconColor != 0 ? ColorStateList.valueOf(iconColor) : v.getTextColors());
     }
 
