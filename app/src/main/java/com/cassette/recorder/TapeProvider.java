@@ -42,7 +42,8 @@ public class TapeProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        return "audio/mp4";
+        String name = uri.getLastPathSegment();
+        return Tapes.mime(name != null ? name : "");
     }
 
     @Override

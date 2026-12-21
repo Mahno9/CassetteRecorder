@@ -46,6 +46,17 @@
                 android:textColor="@color/amber"
                 android:textSize="12sp"
                 android:textStyle="bold" />
+
+            <ImageView
+                android:id="@+id/settings"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:layout_marginEnd="-8dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/settings"
+                android:scaleType="center"
+                android:src="@drawable/ic_settings" />
         </LinearLayout>
 
         <com.cassette.recorder.DeckView

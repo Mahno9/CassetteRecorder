@@ -40,8 +40,19 @@ public class RecorderService extends Service {
     private static long segmentStart;
     private static File currentFile;
     private static String label = "";
+    private static String formatTag = "";
     private static RecorderService instance;
 
+    /** Короче этого запись без звука считается случайной (нажали кнопку питания и передумали). */
+    static final long SILENT_MAX_MS = 15_000;
+    /** Пик ниже ~−26 dBFS: шум микрофона, шорох, но не голос рядом с телефоном. */
+    static final int SILENCE_PEAK = 1600;
+    /** Голос — это хотя бы ~200 мс звука, а не один щелчок кнопки. */
+    static final int LOUD_MIN = 4;
+
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static volatile float lastAmp;
+    private int loudWindows; // сколько 50-мс окон было громче порога
     private MediaRecorder recorder;
 
     public static State getState() {
@@ -64,13 +75,32 @@ public class RecorderService extends Service {
 
     /** Пиковая громкость с прошлого вызова, 0..1. */
     public static float pollAmplitude() {
-        RecorderService s = instance;
-        if (s == null || s.recorder == null || state != State.RECORDING) return 0f;
-        try {
-            return s.recorder.getMaxAmplitude() / 32767f;
-        } catch (RuntimeException e) {
-            return 0f;
+        return state == State.RECORDING ? lastAmp : 0f;
+    }
+
+    /**
+     * Уровень снимает сам сервис (getMaxAmplitude сбрасывается при каждом чтении, поэтому
+     * читатель должен быть один): экран берёт последнее значение, а число громких окон
+     * решает, была ли в записи хоть какая-то речь.
+     */
+    private final Runnable sampler = new Runnable() {
+        @Override
+        public void run() {
+            MediaRecorder r = recorder;
+            if (r == null || state != State.RECORDING) return;
+            try {
+                int a = r.getMaxAmplitude();
+                lastAmp = a / 32767f;
+                if (a >= SILENCE_PEAK) loudWindows++;
+            } catch (RuntimeException ignored) {
+            }
+            handler.postDelayed(this, 50);
         }
+    };
+
+    private void startSampling() {
+        handler.removeCallbacks(sampler);
+        handler.post(sampler);
     }
 
     @Override
@@ -112,9 +142,51 @@ public class RecorderService extends Service {
         return START_NOT_STICKY;
     }
 
+    /** Параметры кодека: формат контейнера, кодек, частота, битрейт, расширение, подпись для дисплея. */
+    private static final class Config {
+        final int format, encoder, rate, bitrate;
+        final String ext, tag;
+
+        Config(int format, int encoder, int rate, int bitrate, String ext, String tag) {
+            this.format = format;
+            this.encoder = encoder;
+            this.rate = rate;
+            this.bitrate = bitrate;
+            this.ext = ext;
+            this.tag = tag;
+        }
+    }
+
+    /**
+     * Для голоса лучший вариант — Opus: 16–24 кбит/с звучат как AAC на 64+.
+     * На Android 8–9 Opus недоступен — там AAC с пониженной частотой. Если кодек
+     * не завёлся, пробуем следующий вариант из списка.
+     */
+    private static Config[] configsFor(int quality) {
+        Config aacMusic = new Config(MediaRecorder.OutputFormat.MPEG_4, MediaRecorder.AudioEncoder.AAC,
+                44100, 96000, Tapes.EXT_M4A, "AAC 96k");
+        Config aacVoice = new Config(MediaRecorder.OutputFormat.MPEG_4, MediaRecorder.AudioEncoder.AAC,
+                22050, 40000, Tapes.EXT_M4A, "AAC 40k");
+        Config aacEco = new Config(MediaRecorder.OutputFormat.MPEG_4, MediaRecorder.AudioEncoder.AAC,
+                16000, 32000, Tapes.EXT_M4A, "AAC 32k");
+        if (quality == Prefs.QUALITY_MUSIC) return new Config[]{aacMusic};
+        if (!Prefs.opusSupported()) {
+            return new Config[]{quality == Prefs.QUALITY_ECO ? aacEco : aacVoice, aacMusic};
+        }
+        Config opus = quality == Prefs.QUALITY_ECO
+                ? new Config(MediaRecorder.OutputFormat.OGG, MediaRecorder.AudioEncoder.OPUS,
+                48000, 16000, Tapes.EXT_OGG, "OPUS 16k")
+                : new Config(MediaRecorder.OutputFormat.OGG, MediaRecorder.AudioEncoder.OPUS,
+                48000, 24000, Tapes.EXT_OGG, "OPUS 24k");
+        return new Config[]{opus, quality == Prefs.QUALITY_ECO ? aacEco : aacVoice, aacMusic};
+    }
+
+    public static String getFormatTag() {
+        return formatTag;
+    }
+
     private void startRecording() {
         Date now = new Date();
-        currentFile = new File(Tapes.dir(this), Tapes.fileNameFor(now));
         label = Tapes.labelFor(now);
         accumulatedMs = 0;
         segmentStart = SystemClock.elapsedRealtime();
@@ -126,24 +198,33 @@ public class RecorderService extends Service {
             return;
         }
 
-        MediaRecorder r = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(this) : new MediaRecorder();
-        try {
-            r.setAudioSource(MediaRecorder.AudioSource.MIC);
-            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-            r.setAudioChannels(1);
-            r.setAudioSamplingRate(44100);
-            r.setAudioEncodingBitRate(128000);
-            r.setOutputFile(currentFile.getAbsolutePath());
-            r.prepare();
-            r.start();
-            recorder = r;
-            segmentStart = SystemClock.elapsedRealtime();
-            updateNotification();
-        } catch (Exception e) {
-            r.release();
-            failStart();
+        for (Config cfg : configsFor(Prefs.quality(this))) {
+            currentFile = new File(Tapes.dir(this), Tapes.fileNameFor(now, cfg.ext));
+            MediaRecorder r = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(this) : new MediaRecorder();
+            try {
+                r.setAudioSource(MediaRecorder.AudioSource.MIC);
+                r.setOutputFormat(cfg.format);
+                r.setAudioEncoder(cfg.encoder);
+                r.setAudioChannels(1);
+                r.setAudioSamplingRate(cfg.rate);
+                r.setAudioEncodingBitRate(cfg.bitrate);
+                r.setOutputFile(currentFile.getAbsolutePath());
+                r.prepare();
+                r.start();
+                recorder = r;
+                loudWindows = 0;
+                startSampling();
+                formatTag = cfg.tag;
+                segmentStart = SystemClock.elapsedRealtime();
+                updateNotification();
+                return;
+            } catch (Exception e) {
+                r.release();
+                //noinspection ResultOfMethodCallIgnored
+                currentFile.delete();
+            }
         }
+        failStart();
     }
 
     private void failStart() {
@@ -178,12 +259,15 @@ public class RecorderService extends Service {
         }
         segmentStart = SystemClock.elapsedRealtime();
         state = State.RECORDING;
+        startSampling();
         updateNotification();
     }
 
     private void stopRecording() {
         if (state == State.IDLE) return;
         if (state == State.RECORDING) accumulatedMs += SystemClock.elapsedRealtime() - segmentStart;
+        handler.removeCallbacks(sampler);
+        lastAmp = 0f;
         MediaRecorder r = recorder;
         recorder = null;
         boolean ok = r != null;
@@ -199,9 +283,16 @@ public class RecorderService extends Service {
         state = State.IDLE;
         currentFile = null;
         if (f != null) {
-            if (ok && f.length() > 0) {
+            boolean silent = ok && accumulatedMs < SILENT_MAX_MS && loudWindows < LOUD_MIN
+                    && Prefs.dropSilent(this);
+            if (silent) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+                Toast.makeText(this, R.string.dropped_silent, Toast.LENGTH_SHORT).show();
+            } else if (ok && f.length() > 0) {
                 Toast.makeText(this, getString(R.string.saved, Tapes.formatMs(accumulatedMs)),
                         Toast.LENGTH_SHORT).show();
+                Sync.enqueue(this, f.getName()); // сразу в облако или в очередь до появления сети
             } else {
                 //noinspection ResultOfMethodCallIgnored
                 f.delete();

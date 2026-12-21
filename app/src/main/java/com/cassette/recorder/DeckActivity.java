@@ -9,6 +9,11 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.net.Uri;
@@ -24,7 +29,11 @@ import android.text.style.RelativeSizeSpan;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -34,13 +43,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
-public class DeckActivity extends Activity {
+public class DeckActivity extends Activity implements DeckView.ScrubListener, SensorEventListener {
 
     public static final String EXTRA_AUTOSTART = "com.cassette.recorder.AUTOSTART";
     private static final int REQ_PERMS = 7;
 
     private DeckView deck;
     private TextView keyRec, keyPause, keyStop, keyPlay, setupBtn, emptyView, lockedView;
+    private View settingsBtn;
     private ListView list;
     private TapeAdapter adapter;
 
@@ -56,6 +66,17 @@ public class DeckActivity extends Activity {
     private float fakeLevel;
     private int tick;
     private RecorderService.State lastState = RecorderService.State.IDLE;
+
+    // перемотка
+    private final Scrubber scrubber = new Scrubber();
+    private SensorManager sensors;
+    private Sensor gyro;
+    private File cuedFile;          // последняя кассета, которую слушали или мотали
+    private boolean scrubbing, resumeAfterScrub;
+    private double scrubPos;
+    private long seekShownPos = -1; // что показывать, пока плеер не закончил seek
+    private int scrubDir;
+    private long scrubDirAt;
 
     private final Runnable ticker = new Runnable() {
         @Override
@@ -84,6 +105,7 @@ public class DeckActivity extends Activity {
         keyStop = findViewById(R.id.key_stop);
         keyPlay = findViewById(R.id.key_play);
         setupBtn = findViewById(R.id.setup);
+        settingsBtn = findViewById(R.id.settings);
         list = findViewById(R.id.list);
         emptyView = findViewById(R.id.empty);
         lockedView = findViewById(R.id.locked);
@@ -98,12 +120,17 @@ public class DeckActivity extends Activity {
         keyStop.setOnClickListener(v -> onStopKey());
         keyPlay.setOnClickListener(v -> onPlayKey());
         setupBtn.setOnClickListener(v -> showSetup());
+        settingsBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+
+        deck.setScrubListener(this);
+        sensors = getSystemService(SensorManager.class);
+        gyro = sensors != null ? sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE) : null;
 
         adapter = new TapeAdapter();
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, pos, id) -> togglePlay(adapter.getItem(pos)));
         list.setOnItemLongClickListener((parent, view, pos, id) -> {
-            showTapeMenu(adapter.getItem(pos));
+            showRename(adapter.getItem(pos));
             return true;
         });
 
@@ -136,18 +163,110 @@ public class DeckActivity extends Activity {
         updateSetupButton();
         handler.removeCallbacks(ticker);
         handler.post(ticker);
+        if (gyro != null && Prefs.gyro(this)) {
+            sensors.registerListener(this, gyro, SensorManager.SENSOR_DELAY_GAME);
+        }
+        Sync.kick(this); // вдруг в очереди что-то осталось
     }
 
     @Override
     protected void onPause() {
         handler.removeCallbacks(ticker);
+        if (sensors != null) sensors.unregisterListener(this);
+        deck.setScrubEnabled(false);
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
         stopPlayback();
+        scrubber.release();
         super.onDestroy();
+    }
+
+    // ------------------------------------------------------------------ перемотка
+
+    @Override
+    public void onSensorChanged(SensorEvent e) {
+        deck.feedGyro(e.values[2]);
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {
+    }
+
+    /** Кассета «в деке»: подготовленный плеер на паузе. Если ничего не играло — берём последнюю. */
+    private boolean ensureCued() {
+        if (player != null) return true;
+        if (RecorderService.getState() != RecorderService.State.IDLE || locked) return false;
+        File f = cuedFile != null && cuedFile.isFile() ? cuedFile
+                : adapter.getCount() > 0 ? adapter.getItem(0) : null;
+        return f != null && play(f, false);
+    }
+
+    @Override
+    public void onScrubStart() {
+        if (!ensureCued()) return;
+        resumeAfterScrub = !playerPaused;
+        if (!playerPaused) {
+            try {
+                player.pause();
+            } catch (IllegalStateException ignored) {
+            }
+            playerPaused = true;
+        }
+        scrubbing = true;
+        scrubPos = playerPosition();
+        scrubDir = 0;
+        scrubber.begin(playingFile, scrubPos);
+    }
+
+    /**
+     * Поворот катушки → сдвиг ленты. Медленно — около 7 с записи на оборот (слышно каждое слово),
+     * чем быстрее крутить, тем больше перемотка: при резком броске — минуты за оборот.
+     */
+    @Override
+    public void onScrub(float forwardRad, float omega) {
+        if (!scrubbing || player == null) return;
+        float w = Math.abs(omega) / 7f;
+        double accel = 1 + Math.min(30f, w * w);
+        double dur = playerDuration();
+        double next = scrubPos + forwardRad * 1100.0 * accel;
+        if (next <= 0 || next >= dur) deck.haltReel();
+        scrubPos = Math.max(0, Math.min(dur, next));
+        scrubber.setTarget(scrubPos);
+        int dir = forwardRad > 0 ? 1 : -1;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (dir != scrubDir && (now - scrubDirAt > 150 || scrubDir == 0)) { // без дребезга надписи
+            scrubDir = dir;
+            scrubDirAt = now;
+            deck.setCueDirection(dir);
+        }
+    }
+
+    @Override
+    public void onScrubEnd() {
+        if (!scrubbing) return;
+        scrubbing = false;
+        scrubber.end();
+        if (player == null) return;
+        try {
+            seekShownPos = (long) scrubPos;
+            player.seekTo((long) scrubPos, MediaPlayer.SEEK_CLOSEST);
+            if (resumeAfterScrub) {
+                player.start();
+                playerPaused = false;
+            }
+        } catch (IllegalStateException ignored) {
+        }
+    }
+
+    private long playerDuration() {
+        try {
+            return Math.max(0, player.getDuration());
+        } catch (IllegalStateException e) {
+            return 0;
+        }
     }
 
     // ------------------------------------------------------------------ клавиши
@@ -179,6 +298,7 @@ public class DeckActivity extends Activity {
             try {
                 if (playerPaused) player.start(); else player.pause();
                 playerPaused = !playerPaused;
+                adapter.notifyDataSetChanged();
             } catch (IllegalStateException ignored) {
             }
         }
@@ -209,7 +329,7 @@ public class DeckActivity extends Activity {
             toast(R.string.empty_short);
             return;
         }
-        play(adapter.getItem(0));
+        play(cuedFile != null && cuedFile.isFile() ? cuedFile : adapter.getItem(0));
     }
 
     private void send(String action, boolean foreground) {
@@ -263,23 +383,37 @@ public class DeckActivity extends Activity {
             mode = DeckView.MODE_PAUSE;
             el = RecorderService.getElapsedMs();
             amp = 0f;
+        } else if (player != null && scrubbing) {
+            mode = DeckView.MODE_CUE;
+            el = (long) scrubPos;
+            amp = fakeLevel() * 0.6f;
         } else if (player != null) {
             mode = playerPaused ? DeckView.MODE_PAUSE : DeckView.MODE_PLAY;
-            el = playerPosition();
+            el = seekShownPos >= 0 ? seekShownPos : playerPosition();
             amp = playerPaused ? 0f : fakeLevel();
         } else {
             mode = DeckView.MODE_IDLE;
             el = 0;
             amp = 0f;
         }
-        deck.setState(mode, el, amp);
+        float prog = -1f;
+        if (player != null) {
+            long dur = playerDuration();
+            prog = dur > 0 ? el / (float) dur : 0f;
+        }
+        deck.setState(mode, el, amp, prog);
+        deck.setScrubEnabled(st == RecorderService.State.IDLE && !locked
+                && (player != null || adapter.getCount() > 0));
+        if (st != RecorderService.State.IDLE) deck.setLcdSub(RecorderService.getFormatTag());
+        else if (player != null) deck.setLcdSub("/ " + Tapes.formatMs(playerDuration()));
+        else deck.setLcdSub("");
 
         if (st != RecorderService.State.IDLE) deck.setLabel(RecorderService.getLabel());
         else if (playingFile != null) deck.setLabel(Tapes.title(playingFile));
         else deck.setLabel(getString(R.string.default_label));
 
         keyRec.setActivated(st != RecorderService.State.IDLE);
-        keyPause.setActivated(st == RecorderService.State.PAUSED || (player != null && playerPaused));
+        keyPause.setActivated(st == RecorderService.State.PAUSED || (player != null && playerPaused && !scrubbing));
         keyPlay.setActivated(player != null && !playerPaused);
         keyPlay.setEnabled(st == RecorderService.State.IDLE);
 
@@ -288,6 +422,7 @@ public class DeckActivity extends Activity {
         lastState = st;
 
         if (++tick % 15 == 0) updateLockState();
+        if (tick % 60 == 0 && !locked && Prefs.cloudOn(this)) adapter.notifyDataSetChanged(); // значки облака
     }
 
     private float fakeLevel() {
@@ -327,16 +462,23 @@ public class DeckActivity extends Activity {
     }
 
     private void togglePlay(File f) {
-        if (f.equals(playingFile)) {
+        if (f.equals(playingFile) && !playerPaused) {
             stopPlayback();
+        } else if (f.equals(playingFile)) {
+            onPauseKey(); // кассета уже в деке на паузе — продолжаем с того же места
         } else if (RecorderService.getState() == RecorderService.State.IDLE) {
-            play(f);
+            play(f, true);
         } else {
             toast(R.string.stop_rec_first);
         }
     }
 
     private void play(File f) {
+        play(f, true);
+    }
+
+    /** Загрузить кассету в деку; start=false — только подготовить (для перемотки). */
+    private boolean play(File f, boolean start) {
         stopPlayback();
         try {
             player = new MediaPlayer();
@@ -346,14 +488,21 @@ public class DeckActivity extends Activity {
                     .build());
             player.setDataSource(f.getAbsolutePath());
             player.prepare();
-            player.setOnCompletionListener(mp -> stopPlayback());
-            player.start();
+            player.setOnCompletionListener(mp -> {
+                if (!scrubbing) stopPlayback();
+            });
+            player.setOnSeekCompleteListener(mp -> seekShownPos = -1);
+            if (start) player.start();
             playingFile = f;
-            playerPaused = false;
+            cuedFile = f;
+            playerPaused = !start;
+            scrubber.prepare(f);
             adapter.notifyDataSetChanged();
+            return true;
         } catch (Exception e) {
             stopPlayback();
             toast(R.string.err_play);
+            return false;
         }
     }
 
@@ -368,16 +517,76 @@ public class DeckActivity extends Activity {
         }
         playingFile = null;
         playerPaused = false;
+        seekShownPos = -1;
+        if (scrubbing) {
+            scrubbing = false;
+            scrubber.end();
+        }
         if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    /** Долгий тап: сразу поле для нового названия. Остальное — под «Ещё…». */
+    private void showRename(File f) {
+        if (locked) return;
+        EditText input = new EditText(this);
+        String cur = Tapes.customTitle(f);
+        input.setText(cur != null ? cur : "");
+        input.setHint(Tapes.dateText(f));
+        input.setSingleLine(true);
+        input.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        input.setSelectAllOnFocus(true);
+        FrameLayout box = new FrameLayout(this);
+        int pad = (int) (22 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(input);
+
+        AlertDialog d = new AlertDialog.Builder(this, R.style.DeckDialog)
+                .setTitle(R.string.rename_title)
+                .setView(box)
+                .setPositiveButton(R.string.save, (dlg, w) -> rename(f, input.getText().toString()))
+                .setNegativeButton(R.string.cancel, null)
+                .setNeutralButton(R.string.more, (dlg, w) -> showTapeMenu(f))
+                .create();
+        input.setOnEditorActionListener((v, actionId, ev) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                rename(f, input.getText().toString());
+                d.dismiss();
+                return true;
+            }
+            return false;
+        });
+        d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        d.show();
+        input.requestFocus();
+    }
+
+    private void rename(File f, String title) {
+        File to = Tapes.rename(this, f, title);
+        if (to == null) {
+            toast(R.string.err_rename);
+            return;
+        }
+        if (to.equals(f)) return;
+        Sync.onRenamed(this, f.getName(), to.getName());
+        if (f.equals(playingFile)) playingFile = to; // плеер держит открытый файл — играет дальше
+        if (f.equals(cuedFile)) cuedFile = to;
+        refreshLibrary();
     }
 
     private void showTapeMenu(File f) {
         if (locked) return;
-        String[] items = {getString(R.string.share), getString(R.string.delete)};
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        boolean cloud = Prefs.cloudOn(this);
+        String[] items = cloud
+                ? new String[]{getString(R.string.share), getString(R.string.upload_now), getString(R.string.delete)}
+                : new String[]{getString(R.string.share), getString(R.string.delete)};
+        new AlertDialog.Builder(this, R.style.DeckDialog)
                 .setTitle(Tapes.title(f))
                 .setItems(items, (d, which) -> {
-                    if (which == 0) share(f); else confirmDelete(f);
+                    if (which == 0) share(f);
+                    else if (cloud && which == 1) {
+                        Sync.enqueue(this, f.getName());
+                        adapter.notifyDataSetChanged();
+                    } else confirmDelete(f);
                 })
                 .show();
     }
@@ -385,7 +594,7 @@ public class DeckActivity extends Activity {
     private void share(File f) {
         Uri uri = TapeProvider.uriFor(f);
         Intent s = new Intent(Intent.ACTION_SEND)
-                .setType("audio/mp4")
+                .setType(Tapes.mime(f.getName()))
                 .putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         s.setClipData(ClipData.newRawUri("", uri));
@@ -397,13 +606,15 @@ public class DeckActivity extends Activity {
     }
 
     private void confirmDelete(File f) {
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        new AlertDialog.Builder(this, R.style.DeckDialog)
                 .setTitle(R.string.delete_confirm)
                 .setMessage(Tapes.title(f))
                 .setPositiveButton(R.string.delete, (d, w) -> {
                     if (f.equals(playingFile)) stopPlayback();
+                    if (f.equals(cuedFile)) cuedFile = null;
                     //noinspection ResultOfMethodCallIgnored
                     f.delete();
+                    Sync.onDeleted(this, f.getName());
                     refreshLibrary();
                 })
                 .setNegativeButton(R.string.cancel, null)
@@ -412,28 +623,33 @@ public class DeckActivity extends Activity {
 
     // ------------------------------------------------------------------ настройка ассистента
 
-    private boolean isAssistant() {
+    static boolean isAssistant(Activity a) {
         if (Build.VERSION.SDK_INT >= 29) {
-            RoleManager rm = getSystemService(RoleManager.class);
+            RoleManager rm = a.getSystemService(RoleManager.class);
             return rm != null && rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT)
                     && rm.isRoleHeld(RoleManager.ROLE_ASSISTANT);
         }
         return false;
     }
 
+    /** Пока приложение не назначено ассистентом — подсказка в шапке; потом остаётся только шестерёнка. */
     private void updateSetupButton() {
-        setupBtn.setText(isAssistant() ? R.string.setup_done : R.string.setup_short);
+        setupBtn.setVisibility(isAssistant(this) ? View.GONE : View.VISIBLE);
     }
 
     private void showSetup() {
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        showSetup(this);
+    }
+
+    static void showSetup(Activity a) {
+        new AlertDialog.Builder(a, R.style.DeckDialog)
                 .setTitle(R.string.setup_title)
                 .setMessage(R.string.setup_steps)
                 .setPositiveButton(R.string.setup_open, (d, w) -> {
                     try {
-                        startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
+                        a.startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
                     } catch (ActivityNotFoundException e) {
-                        startActivity(new Intent(Settings.ACTION_SETTINGS));
+                        a.startActivity(new Intent(Settings.ACTION_SETTINGS));
                     }
                 })
                 .setNegativeButton(R.string.cancel, null)
@@ -449,9 +665,17 @@ public class DeckActivity extends Activity {
     private class TapeAdapter extends BaseAdapter {
         private List<File> items = new ArrayList<>();
 
+        private boolean cloudOn;
+
         void setItems(List<File> l) {
             items = l;
             notifyDataSetChanged();
+        }
+
+        @Override
+        public void notifyDataSetChanged() {
+            cloudOn = Prefs.cloudOn(DeckActivity.this);
+            super.notifyDataSetChanged();
         }
 
         @Override
@@ -477,12 +701,21 @@ public class DeckActivity extends Activity {
             TextView title = v.findViewById(R.id.title);
             TextView meta = v.findViewById(R.id.meta);
             TextView state = v.findViewById(R.id.state);
-            title.setText(Tapes.title(f));
-            meta.setText(Tapes.formatMs(Tapes.durationMs(f)) + "  ·  "
-                    + Formatter.formatShortFileSize(DeckActivity.this, f.length()));
-            boolean playing = f.equals(playingFile);
-            v.setActivated(playing);
-            state.setText(playing ? "▶︎" : "");
+            String custom = Tapes.customTitle(f);
+            title.setText(custom != null ? custom : Tapes.dateText(f));
+            StringBuilder m = new StringBuilder();
+            if (custom != null) m.append(Tapes.dateText(f)).append(" · ");
+            m.append(Tapes.formatMs(Tapes.durationMs(f))).append(" · ")
+                    .append(Formatter.formatShortFileSize(DeckActivity.this, f.length()));
+            meta.setText(m);
+            ImageView cloud = v.findViewById(R.id.cloud);
+            int st = cloudOn ? Sync.status(DeckActivity.this, f.getName()) : Sync.STATUS_NONE;
+            cloud.setVisibility(st == Sync.STATUS_NONE ? View.GONE : View.VISIBLE);
+            cloud.setImageTintList(ColorStateList.valueOf(
+                    st == Sync.STATUS_PENDING ? 0xFFFFB04A : st == Sync.STATUS_ERROR ? 0xFFE0503C : 0xFF6F685E));
+            boolean inDeck = f.equals(playingFile);
+            v.setActivated(inDeck);
+            state.setText(inDeck ? (playerPaused ? "❚❚" : "▶︎") : "");
             return v;
         }
     }

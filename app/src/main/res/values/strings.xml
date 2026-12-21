@@ -22,6 +22,9 @@
     <string name="notif_recording">Идёт запись</string>
     <string name="notif_paused">Запись на паузе</string>
     <string name="saved">Записано: %1$s</string>
+    <string name="dropped_silent">Пустая запись — не сохранена</string>
+    <string name="drop_silent">Не сохранять случайные записи</string>
+    <string name="drop_silent_hint">Записи короче 15 секунд, в которых только тишина, удаляются сразу после остановки — например, если кнопка питания нажалась случайно.</string>
 
     <string name="err_record">Не удалось начать запись</string>
     <string name="err_play">Не удалось воспроизвести запись</string>
@@ -39,4 +42,56 @@
     <string name="setup_title">Запуск кнопкой питания</string>
     <string name="setup_steps">1. В открывшихся настройках выберите «Цифровой помощник» (или «Помощник и голосовой ввод») → «Кассета».\n\n2. Включите вызов помощника долгим нажатием кнопки питания:\n• Pixel: Настройки → Система → Жесты → Нажатие и удержание кнопки питания → Цифровой помощник.\n• Samsung: Настройки → Дополнительные функции → Боковая клавиша → Нажатие и удержание → Вызов помощника.\n\nПосле этого удержание кнопки питания сразу открывает кассету и начинает запись.</string>
     <string name="setup_open">Открыть настройки</string>
+
+    <string name="settings">Настройки</string>
+    <string name="rename_title">Название записи</string>
+    <string name="save">Сохранить</string>
+    <string name="more">Ещё…</string>
+    <string name="err_rename">Не удалось переименовать</string>
+    <string name="upload_now">Отправить в облако</string>
+
+    <string name="settings_title">НАСТРОЙКИ</string>
+    <string name="sec_record">ЗАПИСЬ</string>
+    <string name="sec_scrub">ПЕРЕМОТКА</string>
+    <string name="sec_cloud">ОБЛАКО</string>
+    <string name="sec_assistant">КНОПКА ПИТАНИЯ</string>
+    <string name="q_eco">Эконом</string>
+    <string name="q_voice">Голос</string>
+    <string name="q_music">Музыка</string>
+    <string name="q_eco_desc">Opus 16 кбит/с · ~7 МБ в час · речь разборчива</string>
+    <string name="q_voice_desc">Opus 24 кбит/с · ~11 МБ в час · естественный голос</string>
+    <string name="q_eco_desc_aac">AAC 32 кбит/с · ~14 МБ в час</string>
+    <string name="q_voice_desc_aac">AAC 40 кбит/с · ~18 МБ в час</string>
+    <string name="q_music_desc">AAC 96 кбит/с · ~43 МБ в час · для музыки и лекций в зале</string>
+    <string name="gyro">Вращением телефона</string>
+    <string name="gyro_hint">Крутите катушку пальцем — или резко поверните телефон, как кассету на карандаше: по часовой — вперёд, против — назад. Чем быстрее, тем дальше.</string>
+    <string name="gyro_absent">На этом телефоне нет гироскопа — только пальцем.</string>
+    <string name="cloud_off">Не отправлять</string>
+    <string name="cloud_drive">Google Диск</string>
+    <string name="cloud_webdav">WebDAV · Яндекс Диск, Nextcloud…</string>
+    <string name="folder">Папка</string>
+    <string name="drive_connect">ВОЙТИ В GOOGLE</string>
+    <string name="drive_disconnect">ОТКЛЮЧИТЬ</string>
+    <string name="drive_not_connected">Не подключено</string>
+    <string name="drive_connected">Подключено%1$s</string>
+    <string name="drive_hint">Папка создаётся в корне Диска. Приложение видит только свои файлы.</string>
+    <string name="err_drive_dev">Google не узнал приложение (код 10). Нужен OAuth-клиент Android с пакетом com.cassette.recorder и SHA-1 ключа подписи — см. README.</string>
+    <string name="err_drive">Не удалось войти: %1$s</string>
+    <string name="dav_url">Сервер</string>
+    <string name="dav_user">Логин</string>
+    <string name="dav_pass">Пароль приложения</string>
+    <string name="dav_hint">Яндекс: сервер https://webdav.yandex.ru, пароль приложения — id.yandex.ru → Безопасность → Пароли приложений. Nextcloud: https://сервер/remote.php/dav/files/логин</string>
+    <string name="dav_check">ПРОВЕРИТЬ</string>
+    <string name="dav_checking">Проверяю…</string>
+    <string name="dav_ok">✓ Есть доступ, папка готова</string>
+    <string name="wifi_only">Только по Wi-Fi</string>
+    <string name="sync_now">ОТПРАВИТЬ СЕЙЧАС</string>
+    <string name="upload_all">ВЫГРУЗИТЬ ВСЁ</string>
+    <string name="sync_idle">Очередь пуста</string>
+    <string name="sync_pending">В очереди: %1$d — уйдут, как только будет сеть</string>
+    <string name="sync_errors">Не отправлено: %1$d</string>
+    <string name="sync_error">Отправка остановлена: %1$s</string>
+    <string name="sync_added">Добавлено в очередь: %1$d</string>
+    <string name="assistant_on">✓ Кассета — цифровой помощник</string>
+    <string name="assistant_off">Не настроено — нажмите, чтобы настроить</string>
 </resources>
