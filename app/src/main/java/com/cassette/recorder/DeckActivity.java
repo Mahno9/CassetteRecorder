@@ -22,10 +22,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.text.SpannableString;
 import android.text.format.Formatter;
-import android.text.style.ForegroundColorSpan;
-import android.text.style.RelativeSizeSpan;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -110,10 +107,10 @@ public class DeckActivity extends Activity implements DeckView.ScrubListener, Se
         emptyView = findViewById(R.id.empty);
         lockedView = findViewById(R.id.locked);
 
-        setKey(keyRec, "●", getString(R.string.key_rec), 0xFFD8352A);
-        setKey(keyPause, "❚❚", getString(R.string.key_pause), 0);
-        setKey(keyStop, "■", getString(R.string.key_stop), 0);
-        setKey(keyPlay, "▶︎", getString(R.string.key_play), 0);
+        setKey(keyRec, R.drawable.ic_rec, R.string.key_rec, 0xFFD8352A);
+        setKey(keyPause, R.drawable.ic_pause, R.string.key_pause, 0);
+        setKey(keyStop, R.drawable.ic_stop, R.string.key_stop, 0);
+        setKey(keyPlay, R.drawable.ic_play, R.string.key_play, 0);
 
         keyRec.setOnClickListener(v -> startOrResume());
         keyPause.setOnClickListener(v -> onPauseKey());
@@ -271,11 +268,11 @@ public class DeckActivity extends Activity implements DeckView.ScrubListener, Se
 
     // ------------------------------------------------------------------ клавиши
 
-    private void setKey(TextView v, String sym, String text, int symColor) {
-        SpannableString s = new SpannableString(sym + "\n" + text);
-        s.setSpan(new RelativeSizeSpan(1.7f), 0, sym.length(), 0);
-        if (symColor != 0) s.setSpan(new ForegroundColorSpan(symColor), 0, sym.length(), 0);
-        v.setText(s);
+    // Векторные иконки одного размера вместо глифов: те в разных шрифтах разной величины.
+    private void setKey(TextView v, int icon, int text, int iconColor) {
+        v.setText(text);
+        v.setCompoundDrawablesRelativeWithIntrinsicBounds(0, icon, 0, 0);
+        v.setCompoundDrawableTintList(iconColor != 0 ? ColorStateList.valueOf(iconColor) : v.getTextColors());
     }
 
     private void startOrResume() {
