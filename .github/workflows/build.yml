@@ -25,10 +25,8 @@ jobs:
           if [ -z "$KEYSTORE_B64" ]; then
             echo "::warning::Секрет DEBUG_KEYSTORE_B64 не задан — APK будет подписан случайным ключом, Google Диск в нём не заработает"
           else
-            mkdir -p ~/.android
-            echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
-            echo "ANDROID_USER_HOME=$ANDROID_USER_HOME ANDROID_SDK_HOME=$ANDROID_SDK_HOME HOME=$HOME"
-            keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep SHA1
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/debug.keystore"
+            echo "DEBUG_KEYSTORE=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
           fi
       - run: ./gradlew assembleDebug assembleRelease --no-daemon
       - name: SHA-1 подписи
