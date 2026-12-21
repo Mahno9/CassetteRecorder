@@ -16,7 +16,21 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+      # Подписываем тем же debug-ключом, что и локальные сборки: тогда SHA-1 совпадает
+      # с OAuth-клиентом Google Cloud и вход в Google Диск работает в APK из CI.
+      - name: Debug keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::Секрет DEBUG_KEYSTORE_B64 не задан — APK будет подписан случайным ключом, Google Диск в нём не заработает"
+          else
+            mkdir -p ~/.android
+            echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          fi
       - run: ./gradlew assembleDebug assembleRelease --no-daemon
+      - name: SHA-1 подписи
+        run: keytool -printcert -jarfile app/build/outputs/apk/debug/app-debug.apk | grep SHA1
       - uses: actions/upload-artifact@v4
         with:
           name: apk
