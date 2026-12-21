@@ -27,6 +27,8 @@ jobs:
           else
             mkdir -p ~/.android
             echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+            echo "ANDROID_USER_HOME=$ANDROID_USER_HOME ANDROID_SDK_HOME=$ANDROID_SDK_HOME HOME=$HOME"
+            keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep SHA1
           fi
       - run: ./gradlew assembleDebug assembleRelease --no-daemon
       - name: SHA-1 подписи
