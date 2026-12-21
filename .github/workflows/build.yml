@@ -30,7 +30,10 @@ jobs:
           fi
       - run: ./gradlew assembleDebug assembleRelease --no-daemon
       - name: SHA-1 подписи
-        run: keytool -printcert -jarfile app/build/outputs/apk/debug/app-debug.apk | grep SHA1
+        # APK подписан только схемой v2 (minSdk 26), keytool его не читает — нужен apksigner
+        run: |
+          "$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs \
+            app/build/outputs/apk/debug/app-debug.apk | grep -i "SHA-1"
       - uses: actions/upload-artifact@v4
         with:
           name: apk
