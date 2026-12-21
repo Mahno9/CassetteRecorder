@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Кассета</string>
+    <string name="brand">CASSETTE · CR-60</string>
+    <string name="default_label">голосовые заметки</string>
+
+    <string name="key_rec">ЗАПИСЬ</string>
+    <string name="key_pause">ПАУЗА</string>
+    <string name="key_stop">СТОП</string>
+    <string name="key_play">ВОСПР.</string>
+
+    <string name="action_pause">Пауза</string>
+    <string name="action_resume">Продолжить</string>
+    <string name="action_stop">Стоп</string>
+
+    <string name="library">КАССЕТЫ</string>
+    <string name="empty">Пока пусто.\nНажмите ЗАПИСЬ или удерживайте кнопку питания.</string>
+    <string name="empty_short">Записей пока нет</string>
+    <string name="locked">Разблокируйте телефон, чтобы увидеть записи</string>
+
+    <string name="channel_name">Запись</string>
+    <string name="notif_recording">Идёт запись</string>
+    <string name="notif_paused">Запись на паузе</string>
+    <string name="saved">Записано: %1$s</string>
+
+    <string name="err_record">Не удалось начать запись</string>
+    <string name="err_play">Не удалось воспроизвести запись</string>
+    <string name="err_share">Нет приложений, чтобы поделиться</string>
+    <string name="need_mic">Без доступа к микрофону записывать не получится</string>
+    <string name="stop_rec_first">Сначала остановите запись</string>
+
+    <string name="share">Поделиться</string>
+    <string name="delete">Удалить</string>
+    <string name="delete_confirm">Удалить запись?</string>
+    <string name="cancel">Отмена</string>
+
+    <string name="setup_short">НАСТРОИТЬ</string>
+    <string name="setup_done">✓ АССИСТЕНТ</string>
+    <string name="setup_title">Запуск кнопкой питания</string>
+    <string name="setup_steps">1. В открывшихся настройках выберите «Цифровой помощник» (или «Помощник и голосовой ввод») → «Кассета».\n\n2. Включите вызов помощника долгим нажатием кнопки питания:\n• Pixel: Настройки → Система → Жесты → Нажатие и удержание кнопки питания → Цифровой помощник.\n• Samsung: Настройки → Дополнительные функции → Боковая клавиша → Нажатие и удержание → Вызов помощника.\n\nПосле этого удержание кнопки питания сразу открывает кассету и начинает запись.</string>
+    <string name="setup_open">Открыть настройки</string>
+</resources>
